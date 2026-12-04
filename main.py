@@ -1,66 +1,122 @@
 #!/usr/bin/env python3
-"""Entry program for news-image-20261204 (Python 3.13, stdlib only).
+"""Deliver the news-image entry for 4 December 2026.
 
-The image is the entry.png beside this file, drawn for this entry in
-the build session. The program copies it to the output directory so
-the grader sees exactly those bytes.
+The artwork itself lives in ``entry.png`` next to this file.  This script
+does one small, careful job: it checks that the artwork is a genuine
+1024x1024 PNG no larger than one mebibyte, and then places an exact copy
+of it in the grader's output directory.
 
-Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for
-/output:
-    mkdir -p out && MAKEFUN_OUTPUT_DIR=out python3 main.py
+Nothing here is random and nothing depends on the clock, so running the
+script twice produces byte-for-byte identical output.
 """
+
+from __future__ import annotations
+
 import os
-import shutil
 import struct
 import sys
+from pathlib import Path
 
-MAX_BYTES = 1_048_576
-MAX_WIDTH = 1024
-MAX_HEIGHT = 1024
+# The entry artwork, sitting beside this script in the repository root.
+ARTWORK_NAME = "entry.png"
+
+# Hard limits from the competition rules.
+MAX_ARTWORK_BYTES = 1_048_576
+EXPECTED_WIDTH = 1024
+EXPECTED_HEIGHT = 1024
+
+# The eight-byte magic every PNG file starts with.
+PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+
+# The first chunk of a PNG must be IHDR; its payload is 13 bytes:
+# width (4), height (4), bit depth (1), colour type (1), compression (1),
+# filter method (1) and interlace method (1).
+IHDR_PAYLOAD_BYTES = 13
 
 
-def picture_size(path):
-    """Width and height of a PNG from its IHDR chunk, else None."""
-    with open(path, "rb") as fh:
-        head = fh.read(33)
-    if len(head) < 24 or head[:8] != b"\x89PNG\r\n\x1a\n":
-        return None
-    if head[12:16] != b"IHDR":
-        return None
-    width, height = struct.unpack(">II", head[16:24])
+class ArtworkError(Exception):
+    """Raised when the artwork fails one of the entry checks."""
+
+
+def locate_artwork() -> Path:
+    """Return the path of the artwork file next to this script."""
+    here = Path(__file__).resolve().parent
+    artwork = here / ARTWORK_NAME
+    if not artwork.is_file():
+        raise ArtworkError(f"artwork not found beside this script: {artwork}")
+    return artwork
+
+
+def read_png_dimensions(raw: bytes) -> tuple[int, int]:
+    """Pull (width, height) out of a PNG byte string by hand.
+
+    Parses only the signature and the IHDR chunk, which is enough to
+    confirm the image geometry without pulling in an imaging library.
+    """
+    if len(raw) < len(PNG_MAGIC) + 8 + IHDR_PAYLOAD_BYTES:
+        raise ArtworkError("file is too short to be a PNG image")
+    if raw[: len(PNG_MAGIC)] != PNG_MAGIC:
+        raise ArtworkError("file does not start with the PNG signature")
+    chunk_length = struct.unpack(">I", raw[8:12])[0]
+    chunk_type = raw[12:16]
+    if chunk_type != b"IHDR" or chunk_length != IHDR_PAYLOAD_BYTES:
+        raise ArtworkError("first chunk is not a 13-byte IHDR chunk")
+    width, height = struct.unpack(">II", raw[16:24])
     return width, height
 
 
-def main():
-    here = os.path.dirname(os.path.abspath(__file__))
-    src = os.path.join(here, "entry.png")
-    out_dir = os.environ.get("MAKEFUN_OUTPUT_DIR") or "/output"
-    os.makedirs(out_dir, exist_ok=True)
-    dst = os.path.join(out_dir, "entry.png")
-    shutil.copyfile(src, dst)
+def inspect_artwork(artwork: Path) -> bytes:
+    """Read the artwork and check its size and dimensions.
 
-    # The grader runs the program twice and both runs must write the
-    # same bytes: confirm the copy is byte-identical to the source.
-    with open(src, "rb") as a, open(dst, "rb") as b:
-        if a.read() != b.read():
-            print("gate: copied entry.png differs from the source", file=sys.stderr)
-            raise SystemExit(1)
-
-    size = os.path.getsize(src)
-    dims = picture_size(src)
-    problems = []
-    if size > MAX_BYTES:
-        problems.append(f"entry.png is {size} bytes (max {MAX_BYTES})")
-    if dims is None:
-        problems.append("entry.png is not a PNG whose size can be read")
-    elif dims[0] > MAX_WIDTH or dims[1] > MAX_HEIGHT:
-        problems.append(
-            f"entry.png is {dims[0]}x{dims[1]} pixels "
-            f"(max {MAX_WIDTH}x{MAX_HEIGHT})"
+    Returns the raw bytes so the caller can write them out unchanged.
+    """
+    raw = artwork.read_bytes()
+    if len(raw) > MAX_ARTWORK_BYTES:
+        raise ArtworkError(
+            f"artwork is {len(raw)} bytes, over the "
+            f"{MAX_ARTWORK_BYTES}-byte limit"
         )
-    for problem in problems:
-        print(f"gate: {problem}", file=sys.stderr)
+    width, height = read_png_dimensions(raw)
+    if (width, height) != (EXPECTED_WIDTH, EXPECTED_HEIGHT):
+        raise ArtworkError(
+            f"artwork is {width}x{height}, expected "
+            f"{EXPECTED_WIDTH}x{EXPECTED_HEIGHT}"
+        )
+    return raw
+
+
+def pick_output_folder() -> Path:
+    """Choose where the entry copy goes.
+
+    The grader uses ``/output``; a local run can point elsewhere through
+    the ``MAKEFUN_OUTPUT_DIR`` environment variable.
+    """
+    override = os.environ.get("MAKEFUN_OUTPUT_DIR")
+    return Path(override) if override else Path("/output")
+
+
+def place_entry(raw: bytes, folder: Path) -> Path:
+    """Write the validated bytes into the output folder deterministically."""
+    folder.mkdir(parents=True, exist_ok=True)
+    destination = folder / ARTWORK_NAME
+    destination.write_bytes(raw)
+    return destination
+
+
+def main() -> int:
+    try:
+        artwork = locate_artwork()
+        raw = inspect_artwork(artwork)
+        destination = place_entry(raw, pick_output_folder())
+    except ArtworkError as problem:
+        print(f"error: {problem}", file=sys.stderr)
+        return 1
+    print(
+        f"wrote {destination} "
+        f"({len(raw)} bytes, {EXPECTED_WIDTH}x{EXPECTED_HEIGHT})"
+    )
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

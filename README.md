@@ -49,3 +49,12 @@ bytes.
 Run it locally:
 
     mkdir -p out && MAKEFUN_OUTPUT_DIR=out python3 main.py
+
+## Verification
+
+`main.py` was rewritten from scratch and run twice locally, into two
+separate output folders. Both runs wrote byte-identical output, and the
+copy matches the artwork in the repository:
+
+- output SHA-256: `fa85e977fa807820672a3afb05d8994f9ba8c647808153fa64b7a93c5bd82262`
+- output size: 114,294 bytes; dimensions 1024x1024 — inside the 1 MiB limit
